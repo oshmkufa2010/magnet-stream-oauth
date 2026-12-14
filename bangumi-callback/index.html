@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Magnet Stream · Bangumi 授权中转</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.6 system-ui, sans-serif; max-width: 34rem; margin: 15vh auto 0; padding: 0 1.25rem; }
+  h1 { font-size: 1.15rem; }
+  code { word-break: break-all; }
+  a.go { display: inline-block; margin-top: .5rem; padding: .5rem 1rem; border: 1px solid; border-radius: 6px; text-decoration: none; }
+  .muted { opacity: .7; font-size: .9em; }
+</style>
+</head>
+<body>
+<h1 id="title">正在回到 Magnet Stream…</h1>
+<p id="message"></p>
+<p id="action"></p>
+<p class="muted">
+  这是一个静态页面，没有后端，也不加载任何第三方脚本：它只把 Bangumi 给的授权码原样转交给你自己部署的
+  Magnet Stream，不保存、不上传。
+</p>
+<!--
+  自部署的 Magnet Stream 多半只有局域网地址，而 Bangumi 的 OAuth 应用只能登记一个回调地址。
+  所以登记的是这个公共页面：实例发起授权时把自己的访问地址放进 state（"<随机串>.<base64url(访问地址)>"），
+  Bangumi 授权后带着 code 和 state 跳到这里，这里再让浏览器跳回实例的 /oauth/bangumi/callback。
+  光有 code 没有 App Secret 换不了令牌，state 里的随机串也只有发起授权的那个实例认。
+-->
+<script>
+"use strict"
+
+/** 实例上接收回调的路径，和 @magnet/shared 的 BANGUMI_CALLBACK_ROUTE 一致 */
+const CALLBACK_PATH = "/oauth/bangumi/callback"
+
+/** state = "<随机串>.<base64url(访问地址)>"，取出访问地址；格式不对时为 null */
+function originFromState(state) {
+  const dot = state.indexOf(".")
+  if (dot < 0) return null
+  try {
+    const base64 = state.slice(dot + 1).replace(/-/g, "+").replace(/_/g, "/")
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
+    )
+    const url = new URL(text)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null
+    // 只接受纯粹的 origin，不带用户名、路径、查询参数
+    return url.origin === text ? url : null
+  } catch {
+    return null
+  }
+}
+
+/** 局域网、本机、Tailscale 这类只有自己能访问的地址直接跳转；其余的要用户确认，免得这个页面被当成跳板 */
+function isPrivateHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase()
+  if (host === "localhost" || !host.includes(".") && !host.includes(":")) return true
+  if (/\.(localhost|local|lan|internal|home\.arpa|ts\.net)$/.test(host)) return true
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host)
+  if (v4 !== null) {
+    const a = Number(v4[1]), b = Number(v4[2])
+    return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+  }
+  return host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)
+}
+
+const title = document.getElementById("title")
+const message = document.getElementById("message")
+const action = document.getElementById("action")
+
+const params = new URLSearchParams(location.search)
+const origin = originFromState(params.get("state") ?? "")
+
+if (origin === null) {
+  title.textContent = "无法回到 Magnet Stream"
+  message.textContent = "地址里没有可用的来源信息。请回到你的 Magnet Stream 重新点「连接 Bangumi」。"
+} else {
+  // 查询参数原样带过去（取消授权时没有 code，由实例来提示）
+  const target = origin.origin + CALLBACK_PATH + location.search
+  if (isPrivateHost(origin.hostname)) {
+    message.textContent = "正在跳转到 " + origin.origin
+    location.replace(target)
+  } else {
+    title.textContent = "确认回到 Magnet Stream"
+    message.textContent = "Bangumi 的授权码将交给下面这个地址。确认它是你自己的 Magnet Stream 再继续："
+    const code = document.createElement("code")
+    code.textContent = origin.origin
+    message.append(document.createElement("br"), code)
+    const link = document.createElement("a")
+    link.className = "go"
+    link.href = target
+    link.textContent = "继续"
+    action.append(link)
+  }
+}
+</script>
+</body>
+</html>
